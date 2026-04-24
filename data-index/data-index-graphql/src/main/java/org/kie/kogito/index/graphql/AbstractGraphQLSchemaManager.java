@@ -66,6 +66,8 @@ import jakarta.inject.Inject;
 import static java.lang.String.format;
 import static java.util.Collections.singletonList;
 import static org.kie.kogito.persistence.api.query.QueryFilterFactory.equalTo;
+import static org.kie.kogito.persistence.api.query.QueryFilterFactory.orderBy;
+import static org.kie.kogito.persistence.api.query.SortDirection.ASC;
 
 public abstract class AbstractGraphQLSchemaManager implements GraphQLSchemaManager {
 
@@ -226,6 +228,10 @@ public abstract class AbstractGraphQLSchemaManager implements GraphQLSchemaManag
         ProcessInstance source = env.getSource();
         Query<ProcessInstance> query = cacheService.getProcessInstanceStorage().query();
         query.filter(singletonList(equalTo("parentProcessInstanceId", source.getId())));
+        query.sort(List.of(
+                orderBy("start", ASC),
+                orderBy("lastUpdate", ASC),
+                orderBy("id", ASC)));
         return query.execute();
     }
 

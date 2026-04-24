@@ -19,8 +19,10 @@
 package org.kie.kogito.index.service;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Date;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -390,6 +392,70 @@ public abstract class AbstractIndexingServiceIT extends AbstractIndexingIT {
                         .body("data.ProcessInstances[0].error.message", errorEvent.getData().getErrorMessage() == null ? is(nullValue()) : is(errorEvent.getData().getErrorMessage()))
                         .body("data.ProcessInstances[0].error.nodeDefinitionId",
                                 errorEvent.getData().getNodeDefinitionId() == null ? is(nullValue()) : is(errorEvent.getData().getNodeDefinitionId())));
+    }
+
+    @Test
+    void testChildProcessInstancesAreReturnedInChronologicalOrder() {
+        String processId = "travels";
+        String processInstanceId = UUID.randomUUID().toString();
+        String subProcessId = processId + "_sub";
+
+        indexProcessCloudEvent(withEventDate(
+                getProcessCloudEvent(processId, processInstanceId, ACTIVE, null, null, null, CURRENT_USER),
+                "2024-01-01T00:00:00Z"));
+
+        ProcessInstanceStateDataEvent childBStart = withEventDate(
+                getProcessCloudEvent(subProcessId, "child-b", ACTIVE, processInstanceId, processId, processInstanceId, CURRENT_USER),
+                "2024-01-01T00:00:20Z");
+        ProcessInstanceStateDataEvent childDStart = withEventDate(
+                getProcessCloudEvent(subProcessId, "child-d", ACTIVE, processInstanceId, processId, processInstanceId, CURRENT_USER),
+                "2024-01-01T00:00:20Z");
+        ProcessInstanceStateDataEvent childCStart = withEventDate(
+                getProcessCloudEvent(subProcessId, "child-c", ACTIVE, processInstanceId, processId, processInstanceId, CURRENT_USER),
+                "2024-01-01T00:00:10Z");
+        ProcessInstanceStateDataEvent childAStart = withEventDate(
+                getProcessCloudEvent(subProcessId, "child-a", ACTIVE, processInstanceId, processId, processInstanceId, CURRENT_USER),
+                "2024-01-01T00:00:20Z");
+
+        ProcessInstanceStateDataEvent childDEnd = withEventDate(
+                getProcessCloudEvent(subProcessId, "child-d", COMPLETED, processInstanceId, processId, processInstanceId, CURRENT_USER),
+                "2024-01-01T00:00:50Z");
+        ProcessInstanceStateDataEvent childBEnd = withEventDate(
+                getProcessCloudEvent(subProcessId, "child-b", COMPLETED, processInstanceId, processId, processInstanceId, CURRENT_USER),
+                "2024-01-01T00:00:40Z");
+        ProcessInstanceStateDataEvent childAEnd = withEventDate(
+                getProcessCloudEvent(subProcessId, "child-a", COMPLETED, processInstanceId, processId, processInstanceId, CURRENT_USER),
+                "2024-01-01T00:00:40Z");
+
+        indexProcessCloudEvent(childBStart);
+        indexProcessCloudEvent(childDStart);
+        indexProcessCloudEvent(childCStart);
+        indexProcessCloudEvent(childAStart);
+        indexProcessCloudEvent(childDEnd);
+        indexProcessCloudEvent(childBEnd);
+        indexProcessCloudEvent(childAEnd);
+
+        String query = "{ \"query\" : \"{ProcessInstances(where: { id: { equal: \\\"" + processInstanceId + "\\\" } }) { childProcessInstances { id } } }\" }";
+        await()
+                .atMost(timeout)
+                .untilAsserted(() -> given().contentType(ContentType.JSON).body(query)
+                        .when().post("/graphql")
+                        .then().log().ifValidationFails().statusCode(200)
+                        .body("data.ProcessInstances[0].childProcessInstances.id",
+                                equalTo(List.of("child-c", "child-a", "child-b", "child-d"))));
+    }
+
+    private ProcessInstanceStateDataEvent withEventDate(ProcessInstanceStateDataEvent event, String eventDate) {
+        return withEventDate(event, Date.from(Instant.parse(eventDate)));
+    }
+
+    private ProcessInstanceStateDataEvent withEventDate(ProcessInstanceStateDataEvent event, Date eventDate) {
+        return new ProcessInstanceStateDataEvent(
+                event.getSource().toString(),
+                event.getKogitoAddons(),
+                event.getKogitoIdentity(),
+                event.getData().metaData(),
+                event.getData().update().eventDate(eventDate).build());
     }
 
     @Test
